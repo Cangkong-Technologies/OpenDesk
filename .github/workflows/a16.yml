@@ -5,7 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
+  cadence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/a16
+      - name: Compile and test standalone rate policy
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror experiments/a16/cadence_test.cpp -o /tmp/test-cadence
+          /tmp/test-cadence
   capture:
+    if: "!contains(github.event.head_commit.message, '[policy-only]') && !contains(github.event.head_commit.message, '[desktop-only]')"
     runs-on: macos-26-intel
     timeout-minutes: 12
     steps:
@@ -22,7 +35,7 @@ jobs:
           name: capture
           path: capture.tgz
   desktop:
-    if: "!contains(github.event.head_commit.message, '[probe-only]')"
+    if: "!contains(github.event.head_commit.message, '[probe-only]') && !contains(github.event.head_commit.message, '[policy-only]')"
     runs-on: macos-26-intel
     timeout-minutes: 100
     steps:
@@ -43,17 +56,26 @@ jobs:
         run: echo "Cache hit = ${{ steps.deps.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Resolve desktop dependencies
         run: |
-          time xmake f --target_minver=13.0 --CROSSDESK_VERSION=1.7.13 --USE_CUDA=false -y -v
+          time xmake f --target_minver=13.0 --CROSSDESK_VERSION=1.7.13 --USE_CUDA=false --ccache=y --ccachedir="$HOME/.od-objects" -y
       - uses: actions/cache/save@v4
         if: steps.deps.outputs.cache-hit != 'true'
         with:
           path: ~/.xmake/packages
           key: a16-intel-deps-v1
-      - run: |
+      - name: Restore reusable compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ~/.od-objects
+          key: a16-objects-v1-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: a16-objects-v1-${{ runner.arch }}-
+      - name: Check Apple toolchain and apply overlay
+        run: |
           clang++ -std=c++17 experiments/a16/cadence_test.cpp -o /tmp/test-cadence
           /tmp/test-cadence
           python3 experiments/a16/prepare.py
-          xmake b -y crossdesk
+      - name: Compile and link desktop
+        run: |
+          time xmake b -y crossdesk
           tar czf desktop.tgz -C build/macosx/x86_64/release crossdesk
       - uses: actions/upload-artifact@v4
         with:

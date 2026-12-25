@@ -1,5 +1,9 @@
 #include "cadence.hpp"
 #include <cassert>
+#ifdef _WIN32
+#define setenv(k,v,overwrite) _putenv_s(k,v)
+#define unsetenv(k) _putenv_s(k,"")
+#endif
 int main() {
   using namespace od_cadence;
   unsetenv("OPENDESK_A16");
