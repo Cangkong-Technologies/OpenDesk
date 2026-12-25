@@ -5,6 +5,7 @@ on:
     branches:
       - "**"
       - "!ci/linux-build-image"
+      - "!research/a16-live"
     tags:
       - "*"
       - "!ios-v*"
