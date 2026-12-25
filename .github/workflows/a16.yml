@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   capture:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -14,7 +14,7 @@ jobs:
           submodules: true
           persist-credentials: false
       - run: |
-          cmake -S experiments/direct-hevc -B build/a16 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake -S experiments/direct-hevc -B build/a16 -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build build/a16 --target od-grab od-bench -j 4
           tar -C build/a16 -czf capture.tgz od-grab od-bench
       - uses: actions/upload-artifact@v4
@@ -22,7 +22,7 @@ jobs:
           name: capture
           path: capture.tgz
   desktop:
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
