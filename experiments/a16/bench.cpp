@@ -14,7 +14,14 @@ constexpr size_t W=1920,H=1080;
 static std::mutex guard;
 static unsigned count,errors,idrs,peak;
 static size_t bytes,packets;
-static auto pack=minirtc::RtpPacketizer::Create(minirtc::rtp::H265,17,true);
+static const bool hevc=getenv("OD_TEST_AVC")==nullptr;
+static auto pack=minirtc::RtpPacketizer::Create(hevc?minirtc::rtp::H265:minirtc::rtp::H264,17,true);
+static std::atomic<unsigned> decoded{0},bad{0};
+static VTDecompressionSessionRef decoder=nullptr;
+static void decode(void*,void*,OSStatus status,VTDecodeInfoFlags,CVImageBufferRef image,CMTime,CMTime){
+  if(status||!image||CVPixelBufferGetWidth(image)!=W||CVPixelBufferGetHeight(image)!=H)++bad;
+  else ++decoded;
+}
 static minirtc::RtpTimestampGenerator stamps(minirtc::rtp::kVideoPayloadTypeFrequency,1000);
 static Clock::time_point start;
 static void got(void*,void*,OSStatus status,VTEncodeInfoFlags flags,CMSampleBufferRef sample){
@@ -32,12 +39,14 @@ static void got(void*,void*,OSStatus status,VTEncodeInfoFlags flags,CMSampleBuff
     if(size-i<4){++errors;return;}
     unsigned n;memcpy(&n,&av[i],4);n=CFSwapInt32BigToHost(n);i+=4;
     if(n<2||n>size-i){++errors;return;}
-    int type=(av[i]>>1)&63;
-    if((type==19||type==20)&&!key){
+    int type=hevc?(av[i]>>1)&63:av[i]&31;
+    if((hevc?(type==19||type==20):type==5)&&!key){
       key=true;
-      for(int j=0;j<3;j++){
+      for(int j=0;j<(hevc?3:2);j++){
         const uint8_t* p=nullptr;size_t len=0;
-        if(CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(CMSampleBufferGetFormatDescription(sample),j,&p,&len,nullptr,nullptr)||!p||!len){++errors;return;}
+        auto fmt=CMSampleBufferGetFormatDescription(sample);
+        OSStatus rc=hevc?CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(fmt,j,&p,&len,nullptr,nullptr):CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt,j,&p,&len,nullptr,nullptr);
+        if(rc||!p||!len){++errors;return;}
         add(p,len);
       }
     }
@@ -48,18 +57,23 @@ static void got(void*,void*,OSStatus status,VTEncodeInfoFlags flags,CMSampleBuff
   pack->SetIsKeyFrame(key);
   auto batch=pack->Build(au.data(),au.size(),timestamp,true);
   if(batch.empty()||batch.size()>minirtc::rtp::kMaxVideoPacketsPerFrame){++errors;return;}
+  if(!decoder){
+    VTDecompressionOutputCallbackRecord rec={decode,nullptr};
+    if(VTDecompressionSessionCreate(nullptr,CMSampleBufferGetFormatDescription(sample),nullptr,nullptr,&rec,&decoder))++bad;
+  }
+  if(decoder&&VTDecompressionSessionDecodeFrame(decoder,sample,kVTDecodeFrame_EnableAsynchronousDecompression,nullptr,nullptr))++bad;
   packets+=batch.size();bytes+=au.size();idrs+=key;peak=std::max(peak,(unsigned)au.size());
-  if(!count)fprintf(stderr,"first_ms=%.1f first_idr=%d\n",std::chrono::duration<double,std::milli>(Clock::now()-start).count(),key);
+  if(!count)fprintf(stderr,"first_ms=%.1f first_idr=%d bytes=%zu packets=%zu\n",std::chrono::duration<double,std::milli>(Clock::now()-start).count(),key,au.size(),batch.size());
   ++count;
 }
 int main(){
   if(geteuid()==0||!pack||!pack->SetMaxPayloadSize(1100))return 2;
   auto spec=CFDictionaryCreateMutable(nullptr,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
-  if(!a16::setup(spec,true))return 3;
+  if(!a16::setup(spec,hevc))return 3;
   VTCompressionSessionRef enc=nullptr;
-  auto rc=VTCompressionSessionCreate(nullptr,W,H,kCMVideoCodecType_HEVC,spec,nullptr,nullptr,got,nullptr,&enc);
+  auto rc=VTCompressionSessionCreate(nullptr,W,H,hevc?kCMVideoCodecType_HEVC:kCMVideoCodecType_H264,spec,nullptr,nullptr,got,nullptr,&enc);
   CFRelease(spec);
-  if(rc||!a16::check(enc,true))return 4;
+  if(rc||!a16::check(enc,hevc))return 4;
   auto prop=[&](CFStringRef k,int v){
     auto n=CFNumberCreate(nullptr,kCFNumberIntType,&v);
     auto r=VTSessionSetProperty(enc,k,n);CFRelease(n);return r;
@@ -91,7 +105,13 @@ int main(){
   VTCompressionSessionInvalidate(enc);CFRelease(enc);
   std::lock_guard<std::mutex> g(guard);
   if(n<2)return 10;
+  if(decoder){
+    VTDecompressionSessionFinishDelayedFrames(decoder);
+    VTDecompressionSessionWaitForAsynchronousFrames(decoder);
+    VTDecompressionSessionInvalidate(decoder);CFRelease(decoder);
+  }
+  printf("local VT decode 1920x1080=%u errors=%u\n",decoded.load(),bad.load());
   double sec=std::chrono::duration<double>(Clock::now()-start).count();
   printf("1080p submitted=%u packetized=%u errors=%u idr=%u peak=%u packets=%zu rate=%.3f Mbps fps=%.3f\n",n,count,errors,idrs,peak,packets,8e-6*bytes/sec,(n-1)/sec);
-  return n==count&&idrs&&!errors?0:11;
+  return n==count&&idrs&&!errors&&decoded==count&&!bad?0:11;
 }

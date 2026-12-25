@@ -57,7 +57,8 @@ int main(int argc,char** argv) {
   const uint8_t channels[]={3,2,1,0};
   signal(SIGPIPE,SIG_IGN);
   uint64_t last=0;
-  unsigned sent=0,unique=0;
+  unsigned sent=0,unique=0,steady=0,updates=0;
+  Clock::time_point warm{};
   auto start=Clock::now(),target=start;
   const auto interval=std::chrono::nanoseconds(16666667);
   while(Clock::now()<start+std::chrono::seconds(seconds)){
@@ -77,10 +78,17 @@ int main(int argc,char** argv) {
     if(IOConnectCallScalarMethod(c,2,args,2,nullptr,nullptr)||err)return 9;
     if(vImageConvert_ARGB8888To420Yp8_CbCr8(&dst,&y,&uv,&conversion,channels,kvImageNoFlags))return 10;
     if(!emit(nv.data(),nv.size()))break;
-    ++sent;unique+=last!=n;last=n;
+    ++sent;unique+=last!=n;
+    if(sent==120) warm=Clock::now();
+    if(sent>120){++steady;updates+=last!=n;}
+    last=n;
   }
   IOServiceClose(c);
   double dt=std::chrono::duration<double>(Clock::now()-start).count();
   fprintf(stderr,"grab frames=%u publications=%u fps=%.2f publications_per_sec=%.2f\n",sent,unique,sent/dt,unique/dt);
+  if(steady){
+    double t=std::chrono::duration<double>(Clock::now()-warm).count();
+    fprintf(stderr,"steady_frames=%u unique=%u fps=%.2f new_per_sec=%.2f\n",steady,updates,steady/t,updates/t);
+  }
   return sent?0:11;
 }
