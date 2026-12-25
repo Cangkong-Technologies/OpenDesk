@@ -1,0 +1,49 @@
+name: A16 macOS
+on:
+  push:
+    branches: [research/a16-live]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: |
+          cmake -S experiments/direct-hevc -B build/a16 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build/a16 --target od-grab od-bench -j 4
+          tar -C build/a16 -czf capture.tgz od-grab od-bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture
+          path: capture.tgz
+  desktop:
+    runs-on: macos-15-intel
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: 3.1.1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.xmake/packages
+          key: a16-intel-deps-v1
+      - run: |
+          xmake repo -u
+          xmake f --target_minver=13.0 --CROSSDESK_VERSION=1.7.13 --USE_CUDA=false -y
+      - run: |
+          python3 experiments/a16/prepare.py
+          xmake b -y crossdesk
+          tar czf desktop.tgz -C build/macosx/x86_64/release crossdesk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: desktop.tgz
