@@ -58,11 +58,41 @@ static bool HasDirectDisplayPipe(){
 }
 #endif
 '''+m.replace(permission,'if (!HasDirectDisplayPipe() && !owner_.EnsureMacScreenRecordingPermission())')
+ice=media.parents[2]/'transport'/'ice_transport_controller.cpp'
+h=ice.with_suffix('.h')
+t='#include "cadence.hpp"\n'+ice.read_text(encoding='utf8')
+t=rewrite(t,'  starting_bitrates_ = starting_bitrates;', '''  starting_bitrates_ = starting_bitrates;
+  video_bitrate_limit_bps_ = od_cadence::cap(0);''')
+t=rewrite(t,'  return task_queue_cc_->PostTask([weak, max_bitrate_bps] {','''  max_bitrate_bps = od_cadence::cap(max_bitrate_bps);
+  return task_queue_cc_->PostTask([weak, max_bitrate_bps] {''')
+t=rewrite(t,'      context->admission_frame_rate = resolution_adapter_->FrameRateForBudget(','''      const int od_prev = context->admission_frame_rate.value_or(0);
+      context->admission_frame_rate = resolution_adapter_->FrameRateForBudget(''')
+t=rewrite(t,'      context->desired_target_bitrate = per_video_bitrate;',r'''      context->desired_target_bitrate = per_video_bitrate;
+      if (od_cadence::cap(0) && video_codec_type_ == VideoCodecType::H264 &&
+          media_config_.video_content_type == MiniRtcVideoContentTypeScreenContent &&
+          context->source_width == 1920 && context->source_height == 1080) {
+        const int base = *context->admission_frame_rate;
+        const int delay = paced_sender_ ? int(paced_sender_->ExpectedQueueTime().ms()) : 80;
+        const bool pressured = is_congested_.load() || cwnd_reduce_ratio_ > .05 || delay >= 50;
+        const int fps = od_cadence::adapt(base, media_bps, od_prev,
+                                        media_config_.max_frame_rate, pressured);
+        context->admission_frame_rate = fps;
+        if (now_ms - context->od_report_ms >= 1000) {
+          context->od_report_ms = now_ms;
+          auto& rc=context->video_rate_control;
+          std::fprintf(stderr,"OD rate cap=%d media=%d enc=%d base=%d fps=%d queue=%d pressure=%d drops=%llu cwnd=%llu\n",
+            video_bitrate_limit_bps_/1000, media_bps/1000, per_video_bitrate/1000,
+            base, fps, delay, int(pressured), (unsigned long long)rc.rate_dropped_frames(),
+            (unsigned long long)rc.cwnd_dropped_frames());
+        }
+      }''')
+header=rewrite(h.read_text(encoding='utf8'),'    VideoEncoderRateControl video_rate_control;','''    int64_t od_report_ms = 0;
+    VideoEncoderRateControl video_rate_control;''')
 if '--check' not in sys.argv:
     for p in [cap.with_name('display.hpp'),vt.with_name('vt.hpp')]:
         if p.exists():raise FileExistsError(p)
-    for p,s in [(cap,c),(vt,v),(factory,f),(manager,m)]:
+    for p,s in [(cap,c),(vt,v),(factory,f),(manager,m),(ice,t),(h,header)]:
         p.write_text(s,encoding='utf8')
-    for name,p in [('display.hpp',cap),('vt.hpp',vt)]:
+    for name,p in [('display.hpp',cap),('vt.hpp',vt),('cadence.hpp',ice)]:
         p.with_name(name).write_bytes((here/name).read_bytes())
 print('A16 patch matches pinned sources')

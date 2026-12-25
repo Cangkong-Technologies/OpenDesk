@@ -50,6 +50,8 @@ jobs:
           path: ~/.xmake/packages
           key: a16-intel-deps-v1
       - run: |
+          clang++ -std=c++17 experiments/a16/cadence_test.cpp -o /tmp/test-cadence
+          /tmp/test-cadence
           python3 experiments/a16/prepare.py
           xmake b -y crossdesk
           tar czf desktop.tgz -C build/macosx/x86_64/release crossdesk
