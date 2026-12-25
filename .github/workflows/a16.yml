@@ -24,7 +24,7 @@ jobs:
   desktop:
     if: "!contains(github.event.head_commit.message, '[probe-only]')"
     runs-on: macos-26-intel
-    timeout-minutes: 65
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,13 +33,20 @@ jobs:
       - uses: ./.github/actions/ensure-xmake
         with:
           minimum-version: 3.1.1
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: deps
         with:
           path: ~/.xmake/packages
           key: a16-intel-deps-v1
-      - run: |
-          xmake repo -u
+      - run: xmake repo -u
+      - name: Resolve desktop dependencies
+        run: |
           xmake f --target_minver=13.0 --CROSSDESK_VERSION=1.7.13 --USE_CUDA=false -y
+      - uses: actions/cache/save@v4
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: ~/.xmake/packages
+          key: a16-intel-deps-v1
       - run: |
           python3 experiments/a16/prepare.py
           xmake b -y crossdesk

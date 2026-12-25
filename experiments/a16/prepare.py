@@ -7,6 +7,7 @@ cap=root/'apps/desktop/src/platform/macos/screen_capturer/screen_capturer_factor
 media=root/'deps/submodules/minirtc/src/media/video/encode'
 vt=media/'video_toolbox/video_toolbox_encoder.mm'
 factory=media/'video_encoder_factory.cpp'
+manager=root/'apps/desktop/src/gui/features/devices/session_device_manager.cpp'
 def rewrite(s,old,new):
     if s.count(old)!=1:raise ValueError('check upstream near '+old)
     return s.replace(old,new)
@@ -14,7 +15,6 @@ c='#include "display.hpp"\n#include <cstdlib>\n#include <cstring>\n'+rewrite(cap
   if(mode && !std::strcmp(mode,"1"))return new A16Display();
   return new ScreenCapturerSck();''')
 v='#include "vt.hpp"\n'+vt.read_text(encoding='utf8')
-v=rewrite(v,'  *session_out = nullptr;\n\n  CFMutableDictionaryRef encoder_spec','  *session_out = nullptr;\n\n  CFMutableDictionaryRef encoder_spec')
 v=rewrite(v,'  if (@available(macOS 11.3, *)) {\n    if (try_realtime_options) {','''  if(a16::enabled()){
     if(!a16::setup(encoder_spec,hevc_)){CFRelease(encoder_spec);return -1;}
     int rc=TryCompressionSession(width,height,encoder_spec,false,false,session_out);
@@ -40,11 +40,28 @@ f=rewrite(f,prefix+'    VideoCodecType codec_type) {\n#ifdef MINIRTC_USE_VAAPI',
   }
 #endif
 #ifdef MINIRTC_USE_VAAPI''')
+m=manager.read_text(encoding='utf8')
+permission='if (!owner_.EnsureMacScreenRecordingPermission())'
+if m.count(permission)!=2:raise ValueError("check screen source initialization")
+# Only a manually launched, local pipe can supply the alternate desktop source.
+# SCK keeps its native permissions, including separate window capture.
+m='''#ifdef __APPLE__
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cstdlib>
+#include <cstring>
+static bool HasDirectDisplayPipe(){
+  const char* mode=std::getenv("OPENDESK_A16");
+  struct stat st{};
+  return mode&&!std::strcmp(mode,"1")&&geteuid()!=0&&
+    fstat(STDIN_FILENO,&st)==0&&S_ISFIFO(st.st_mode);
+}
+#endif
+'''+m.replace(permission,'if (!HasDirectDisplayPipe() && !owner_.EnsureMacScreenRecordingPermission())')
 if '--check' not in sys.argv:
-    for p in [cap,vt,factory,cap.with_name('display.hpp'),vt.with_name('vt.hpp')]:
-        if p in [cap,vt,factory]:continue
+    for p in [cap.with_name('display.hpp'),vt.with_name('vt.hpp')]:
         if p.exists():raise FileExistsError(p)
-    for p,s in [(cap,c),(vt,v),(factory,f)]:
+    for p,s in [(cap,c),(vt,v),(factory,f),(manager,m)]:
         p.write_text(s,encoding='utf8')
     for name,p in [('display.hpp',cap),('vt.hpp',vt)]:
         p.with_name(name).write_bytes((here/name).read_bytes())
