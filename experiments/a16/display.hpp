@@ -9,20 +9,18 @@
 #include <thread>
 #include <atomic>
 #include <vector>
-#include <algorithm>
+#include <cstdio>
 #include <cerrno>
 
 namespace crossdesk {
 class A16Display final : public ScreenCapturer {
   std::atomic<bool> stop_{false}, live_{false},paused_{false};
-  std::atomic<int> fps_{60};
   std::thread reader_;
   cb_desktop_data callback_;
   PrivacyController* privacy_=nullptr;
   void loop(){
-    using Clock=std::chrono::steady_clock;
     std::vector<unsigned char> data(1920*1080*3/2);
-    auto next=Clock::now();
+    unsigned delivered=0;
     size_t pos=0;
     while(!stop_){
       pollfd p{STDIN_FILENO,POLLIN,0};
@@ -36,11 +34,9 @@ class A16Display final : public ScreenCapturer {
       pos+=n;
       if(pos!=data.size())continue;
       pos=0;
-      auto now=Clock::now();
-      if(!live_||paused_||(privacy_&&privacy_->Engaged())){next=now;continue;}
-      if(now+std::chrono::milliseconds(2)<next)continue;
-      auto dt=std::chrono::microseconds(1000000/fps_.load());
-      next=std::max(next+dt,now);
+      if(!live_||paused_||(privacy_&&privacy_->Engaged()))continue;
+      if(++delivered==1 || delivered%300==0)
+        fprintf(stderr,"A16 pipe callbacks=%u\n",delivered);
       callback_(data.data(),int(data.size()),1920,1080,MakeDisplayStreamId(0).c_str(),nullptr);
     }
     stop_=true;
@@ -62,7 +58,8 @@ class A16Display final : public ScreenCapturer {
   int Resume(int) override{paused_=false;return 0;}
   int SwitchTo(int index) override{return index==0?0:-1;}
   int ResetToInitialMonitor() override{return 0;}
-  void SetCaptureFrameRate(int fps) override{fps_=fps<=0?60:std::min(fps,60);}
+  // The producer already clocks 60 Hz. SessionDeviceManager owns rate limiting.
+  void SetCaptureFrameRate(int fps) override{fprintf(stderr,"A16 pipe requested=%d\n",fps);}
   std::vector<DisplayInfo> GetDisplayInfoList() override{
     return {DisplayInfo((void*)(uintptr_t)CGMainDisplayID(),MakeDisplayStreamId(0),true,0,0,2560,1440)};
   }

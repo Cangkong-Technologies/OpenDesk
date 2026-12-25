@@ -39,9 +39,11 @@ jobs:
           path: ~/.xmake/packages
           key: a16-intel-deps-v1
       - run: xmake repo -u
+      - name: Report dependency cache
+        run: echo "Cache hit = ${{ steps.deps.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Resolve desktop dependencies
         run: |
-          xmake f --target_minver=13.0 --CROSSDESK_VERSION=1.7.13 --USE_CUDA=false -y
+          time xmake f --target_minver=13.0 --CROSSDESK_VERSION=1.7.13 --USE_CUDA=false -y -v
       - uses: actions/cache/save@v4
         if: steps.deps.outputs.cache-hit != 'true'
         with:
