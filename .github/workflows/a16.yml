@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   capture:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +22,7 @@ jobs:
           name: capture
           path: capture.tgz
   desktop:
+    if: "!contains(github.event.head_commit.message, '[probe-only]')"
     runs-on: macos-26-intel
     timeout-minutes: 65
     steps:
